@@ -1,8 +1,8 @@
 <div align="center">
 
-# `ratatui-gamepad-tester`
+# `gamepad-tui`
 
-_a TUI app for visualizing gamepad input_
+_Terminal UI gamepad tester with accurate per-model controller silhouettes_
 
 [![Built With Ratatui](https://img.shields.io/badge/Built_With_Ratatui-000?logo=ratatui&logoColor=fff)](https://ratatui.rs/)
 
@@ -15,7 +15,7 @@ _a TUI app for visualizing gamepad input_
 Install
 
 ```sh
-cargo install --git https://github.com/sermuns/ratatui-gamepad-tester
+cargo install --git https://github.com/Elfix1700/gamepad-tui
 ```
 
 and run it with
