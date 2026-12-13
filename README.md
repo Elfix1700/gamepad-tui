@@ -2,47 +2,50 @@
 
 # `gamepad-tui`
 
-_Terminal UI gamepad tester with accurate per-model controller silhouettes_
-
-[![Built With Ratatui](https://img.shields.io/badge/Built_With_Ratatui-000?logo=ratatui&logoColor=fff)](https://ratatui.rs/)
+_Tester di gamepad per terminale con disegni fedeli di ogni modello._
 
 </div>
 
-![demo video](media/demo.avif)
+![Screenshot PS5 nel terminale](media/ps5-terminal.png)
 
-## Usage
+## Cos'è
 
-Install from source:
+`gamepad-tui` è un'applicazione TUI che mostra il controller collegato al computer
+disegnandone la sagoma reale, invece di usare un'icona generica uguale per tutti.
+Quando premi un tasto o sposti una levetta, il corrispondente controllo si illumina
+a schermo.
+
+L'app legge nome e ID USB del gamepad tramite `gilrs`, sceglie il modello tra
+PlayStation, Xbox o uno standard di fallback, e renderizza tutto con i marcatori
+Braille per contorni nitidi in un normale terminale.
+
+## Controller supportati
+
+- PlayStation 1, 2 (DualShock 2), 3 (DualShock 3)
+- PlayStation 4 (DualShock 4)
+- PlayStation 5 (DualSense)
+- Xbox 360
+- Xbox One / Xbox Series
+- Standard (fallback per ogni altro gamepad)
+
+## Installazione
 
 ```sh
 cargo install --git https://github.com/Elfix1700/gamepad-tui
 ```
 
-Then launch:
+## Utilizzo
 
 ```sh
 gamepad-tui
 ```
 
-## Supported controllers
+Tasti:
 
-The on-screen drawing changes to match the hardware you plug in. Each model has its own traced silhouette, button layout and labels instead of a generic shared body:
+- `q` — esci
+- `d` — attiva/disattiva la vista debug degli input
+- `f` — attiva/disattiva force feedback
 
-- PlayStation 1, PlayStation 2 (DualShock 2), PlayStation 3 (DualShock 3)
-- PlayStation 4 (DualShock 4)
-- PlayStation 5 (DualSense)
-- Xbox 360
-- Xbox One / Xbox Series
-- Standard fallback for any other gamepad
-
-The app reads the controller name and USB vendor/product IDs through `gilrs`, then selects the matching layout. Every control is drawn with Braille markers so the outline stays crisp in a regular terminal font.
-
-## Controls
-
-- `q` — quit
-- `d` — toggle the debug input view
-- `f` — toggle force feedback
-
-## License
+## Licenza
 
 GPL-3.0-or-later
