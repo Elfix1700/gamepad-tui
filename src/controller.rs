@@ -460,13 +460,14 @@ impl<'a, 'b> Art<'a, 'b> {
 
         self.circle(cx, cy, radius, Color::DarkGray);
 
-        let travel = radius * 0.4;
+        let (nx, ny, len) = stick_vector(x, y);
+        let travel = radius * 0.55;
         let cap = radius * 0.43;
-        let dx = travel * x.clamp(-1.0, 1.0) as f64;
-        let dy = travel * y.clamp(-1.0, 1.0) as f64;
+        let dx = travel * nx;
+        let dy = travel * ny;
         let color = if clicked {
             Color::Yellow
-        } else if x.hypot(y) > 0.1 {
+        } else if len > 0.0 {
             Color::Cyan
         } else {
             Color::White
@@ -644,34 +645,32 @@ impl<'a, 'b> Art<'a, 'b> {
     fn xbox360(&mut self) {
         self.body(XBOX360_BODY, Color::Gray);
         self.shoulders(true, 11.0);
-        self.stick(-12.1, 0.1, true);
-        self.d_pad(-6.1, -6.6, 2.8, 0.85);
-        self.xbox_face(12.1, 1.5, 3.3, 1.6);
-        self.stick(5.5, -6.4, false);
-        self.guide_button(0.0, 2.3, Some(Color::Green), "X");
+        self.stick(-12.5, 6.4, true);
+        self.d_pad(-6.7, -1.2, 2.8, 0.85);
+        self.xbox_face(12.0, 6.2, 3.0, 1.45);
+        self.stick(5.6, -1.0, false);
+        self.guide_button(0.0, 9.9, Some(Color::Green), "X");
 
         let back = self.gamepad.buttons.select;
         let start = self.gamepad.buttons.start;
-        self.small_button(-5.2, 0.9, "BACK", back, true);
-        self.small_button(5.2, 0.9, "START", start, true);
+        self.small_button(-4.9, 8.4, "BACK", back, true);
+        self.small_button(4.9, 8.4, "START", start, true);
     }
 
     fn xbox(&mut self) {
         self.body(XBOX_BODY, Color::Gray);
         self.shoulders(true, 11.3);
-        self.stick(-12.8, 0.3, true);
-        self.d_pad(-6.4, -6.4, 2.8, 0.85);
-        self.xbox_face(12.8, 1.6, 3.3, 1.6);
-        self.stick(5.8, -6.2, false);
-        self.guide_button(0.0, 2.6, None, "X");
+        self.stick(-14.1, 6.3, true);
+        self.d_pad(-6.6, -1.3, 2.8, 0.85);
+        self.xbox_face(12.9, 6.0, 3.2, 1.4);
+        self.stick(6.7, -0.9, false);
+        self.guide_button(0.0, 10.2, None, "X");
 
         let view = self.gamepad.buttons.select;
         let menu = self.gamepad.buttons.start;
-        self.small_button(-5.2, 0.9, "VIEW", view, true);
-        self.small_button(5.2, 0.9, "MENU", menu, true);
-        self.pill(0.0, -1.8, 2.6, 1.3, false);
-        let share_label_y = -2.65 - self.cell_h / 2.0;
-        self.text_center(0.0, share_label_y, "SHARE", Color::Gray, false);
+        self.small_button(-3.7, 6.0, "VIEW", view, true);
+        self.small_button(3.7, 6.0, "MENU", menu, true);
+        self.labeled_pill((0.0, 3.8), (2.6, 1.3), "SHARE", "SHR", false);
     }
 
     fn standard(&mut self) {
@@ -689,6 +688,20 @@ impl<'a, 'b> Art<'a, 'b> {
         self.stick(-7.4, 1.0, true);
         self.stick(7.4, 1.0, false);
     }
+}
+
+/// Turns raw stick axes into a vector inside the unit disc, ignoring the
+/// small jitter that most controllers report while the stick rests in the
+/// center. Values outside the [-1, 1] range are clamped to the rim.
+fn stick_vector(x: f32, y: f32) -> (f64, f64, f64) {
+    let (x, y) = (x as f64, y as f64);
+    let len = x.hypot(y);
+    if len < 0.08 {
+        return (0.0, 0.0, 0.0);
+    }
+    let magnitude = len.min(1.0);
+    let scale = magnitude / len;
+    (x * scale, y * scale, magnitude)
 }
 
 fn active(pressed: bool) -> Color {
@@ -1615,7 +1628,7 @@ const XBOX360_BODY: &[(f64, f64)] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::ControllerModel;
+    use super::{ControllerModel, stick_vector};
 
     #[test]
     fn detects_playstation_generations() {
@@ -1700,5 +1713,21 @@ mod tests {
             model = model.next();
         }
         assert_eq!(model, ControllerModel::Standard);
+    }
+
+    #[test]
+    fn stick_vector_drops_noise_and_clamps_to_the_rim() {
+        assert_eq!(stick_vector(0.0, 0.0), (0.0, 0.0, 0.0));
+        assert_eq!(stick_vector(0.05, -0.04), (0.0, 0.0, 0.0));
+
+        let (x, y, magnitude) = stick_vector(1.0, 0.0);
+        assert!((x - 1.0).abs() < f64::EPSILON);
+        assert_eq!(y, 0.0);
+        assert!((magnitude - 1.0).abs() < f64::EPSILON);
+
+        let (x, y, magnitude) = stick_vector(3.0, 4.0);
+        assert!((x - 0.6).abs() < 1e-12);
+        assert!((y - 0.8).abs() < 1e-12);
+        assert!((magnitude - 1.0).abs() < f64::EPSILON);
     }
 }
