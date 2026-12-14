@@ -1,8 +1,8 @@
 [package]
-name = "ratatui-gamepad-tester"
+name = "gamepad-tui"
 description = "Terminal UI gamepad tester with accurate per-model controller silhouettes"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/sermuns/ratatui-gamepad-tester"
+repository = "https://github.com/Elfix1700/gamepad-tui"
 version = "0.1.1"
 edition = "2024"
 

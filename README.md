@@ -43,8 +43,16 @@ gamepad-tui
 Tasti:
 
 - `q` — esci
+- `m` / `M` — passa al modello successivo / precedente
+- `r` — torna al modello rilevato automaticamente
 - `d` — attiva/disattiva la vista debug degli input
 - `f` — attiva/disattiva force feedback
+
+Se il controller non viene riconosciuto, o è un pad PlayStation-style non
+ufficiale, puoi scegliere il modello con `m`/`M`: la scelta viene salvata per
+quel controller (identificato dal suo UUID) in
+`$XDG_CONFIG_HOME/gamepad-tui/models.conf` (di solito
+`~/.config/gamepad-tui/models.conf`) e riapplicata al prossimo avvio.
 
 ## Licenza
 

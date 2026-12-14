@@ -94,9 +94,7 @@ impl ControllerModel {
         Self::Standard
     }
 
-    /// Cycles through every model. Used by the debug-only `m` key so the
-    /// drawings can be inspected without owning each physical controller.
-    #[cfg(debug_assertions)]
+    /// Cycles forward through every model.
     pub fn next(self) -> Self {
         match self {
             Self::PlayStation1 => Self::PlayStation2,
@@ -107,6 +105,49 @@ impl ControllerModel {
             Self::Xbox360 => Self::Xbox,
             Self::Xbox => Self::Standard,
             Self::Standard => Self::PlayStation1,
+        }
+    }
+
+    /// Cycles backwards through every model.
+    pub fn prev(self) -> Self {
+        match self {
+            Self::PlayStation1 => Self::Standard,
+            Self::PlayStation2 => Self::PlayStation1,
+            Self::PlayStation3 => Self::PlayStation2,
+            Self::PlayStation4 => Self::PlayStation3,
+            Self::PlayStation5 => Self::PlayStation4,
+            Self::Xbox360 => Self::PlayStation5,
+            Self::Xbox => Self::Xbox360,
+            Self::Standard => Self::Xbox,
+        }
+    }
+
+    /// Stable identifier used in the user configuration file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::PlayStation1 => "ps1",
+            Self::PlayStation2 => "ps2",
+            Self::PlayStation3 => "ps3",
+            Self::PlayStation4 => "ps4",
+            Self::PlayStation5 => "ps5",
+            Self::Xbox360 => "xbox360",
+            Self::Xbox => "xbox",
+            Self::Standard => "standard",
+        }
+    }
+
+    /// Parses a model identifier saved in the configuration file.
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "ps1" => Some(Self::PlayStation1),
+            "ps2" => Some(Self::PlayStation2),
+            "ps3" => Some(Self::PlayStation3),
+            "ps4" => Some(Self::PlayStation4),
+            "ps5" => Some(Self::PlayStation5),
+            "xbox360" => Some(Self::Xbox360),
+            "xbox" => Some(Self::Xbox),
+            "standard" => Some(Self::Standard),
+            _ => None,
         }
     }
 
@@ -231,21 +272,17 @@ impl<'a, 'b> Art<'a, 'b> {
         self.closed_polyline(outline, color);
     }
 
-    /// Shoulder labels sit above the corners of the body.
+    /// Bumpers and triggers peek out behind the top edge of the body. They are
+    /// drawn as detached shapes so they stay visible instead of overlapping
+    /// the shell or the face buttons.
     fn shoulders(&mut self, xbox: bool, label_x: f64) {
         for side in [-1.0, 1.0] {
             let right = side > 0.0;
-            let bumper_label = match (xbox, right) {
-                (false, false) => "L1",
-                (false, true) => "R1",
-                (true, false) => "LB",
-                (true, true) => "RB",
-            };
-            let trigger_label = match (xbox, right) {
-                (false, false) => "L2",
-                (false, true) => "R2",
-                (true, false) => "LT",
-                (true, true) => "RT",
+            let (bumper_label, trigger_label) = match (xbox, right) {
+                (false, false) => ("L1", "L2"),
+                (false, true) => ("R1", "R2"),
+                (true, false) => ("LB", "LT"),
+                (true, true) => ("RB", "RT"),
             };
             let bumper_down = if right {
                 self.gamepad.buttons.right_trigger
@@ -258,11 +295,26 @@ impl<'a, 'b> Art<'a, 'b> {
                 self.gamepad.buttons.left_trigger2
             };
 
-            let label_x = side * label_x;
-            self.text_center(label_x, 15.6, bumper_label, label_color(bumper_down), false);
+            let x = side * label_x;
+
+            // Bumper: wide rounded bar just above the body.
+            let bumper = rounded_rect(x, 16.15, 8.5, 1.5, 0.7);
+            self.closed_polyline(&bumper, shoulder_color(bumper_down));
+            self.text_center(x, 16.15, bumper_label, label_color(bumper_down), false);
+
+            // Trigger: narrower tab sitting directly behind the bumper.
+            let trigger_x = x;
+            let (tw, th, ty) = (5.6, 1.9, 18.5);
+            let trigger = [
+                (trigger_x - tw / 2.0, ty - th / 2.0),
+                (trigger_x + tw / 2.0, ty - th / 2.0),
+                (trigger_x + tw * 0.34, ty + th / 2.0),
+                (trigger_x - tw * 0.34, ty + th / 2.0),
+            ];
+            self.closed_polyline(&trigger, shoulder_color(trigger_down));
             self.text_center(
-                label_x,
-                17.4,
+                trigger_x,
+                ty,
                 trigger_label,
                 label_color(trigger_down),
                 false,
@@ -451,12 +503,12 @@ impl<'a, 'b> Art<'a, 'b> {
     fn guide_button(&mut self, x: f64, y: f64, ring: Option<Color>, label: &str) {
         let down = self.gamepad.buttons.mode;
         if let Some(color) = ring {
-            self.circle(x, y, 3.0, if down { Color::Yellow } else { color });
+            self.circle(x, y, 2.6, if down { Color::Yellow } else { color });
         }
         self.fill_circle(
             x,
             y,
-            2.1,
+            1.85,
             if down { Color::Yellow } else { Color::DarkGray },
         );
         self.text_center(
@@ -470,8 +522,29 @@ impl<'a, 'b> Art<'a, 'b> {
 
     fn small_button(&mut self, cx: f64, cy: f64, label: &str, down: bool, label_above: bool) {
         self.pill(cx, cy, 3.2, 1.6, down);
-        let label_y = if label_above { cy + 2.6 } else { cy - 2.6 };
+        let gap = 0.8 + self.cell_h * 0.8;
+        let label_y = if label_above { cy + gap } else { cy - gap };
         self.text_center(cx, label_y, label, label_color(down), false);
+    }
+
+    /// Draws a pill with its label inside. Falls back to a short label when the
+    /// available cells are too narrow, so text never spills over the outline.
+    fn labeled_pill(
+        &mut self,
+        (cx, cy): (f64, f64),
+        (width, height): (f64, f64),
+        full: &'static str,
+        short: &'static str,
+        down: bool,
+    ) {
+        self.pill(cx, cy, width, height, down);
+        let usable = width - 0.4;
+        let label = if full.chars().count() as f64 * self.cell_w <= usable {
+            full
+        } else {
+            short
+        };
+        self.text_center(cx, cy, label, label_color(down), false);
     }
 
     fn touchpad(&mut self, cx: f64, cy: f64, width: f64, height: f64) {
@@ -481,9 +554,9 @@ impl<'a, 'b> Art<'a, 'b> {
 
     fn playstation1(&mut self) {
         self.body(PS3_BODY, Color::Gray);
-        self.shoulders(false, 24.6);
+        self.shoulders(false, 14.5);
         self.d_pad(-13.6, 8.6, 3.2, 1.0);
-        self.ps_face(13.7, 8.7, 3.5, 1.4);
+        self.ps_face(13.5, 8.0, 3.2, 1.3);
 
         let select = self.gamepad.buttons.select;
         let start = self.gamepad.buttons.start;
@@ -493,9 +566,9 @@ impl<'a, 'b> Art<'a, 'b> {
 
     fn playstation2(&mut self) {
         self.body(PS3_BODY, Color::Gray);
-        self.shoulders(false, 24.6);
+        self.shoulders(false, 14.5);
         self.d_pad(-13.6, 8.6, 3.2, 1.0);
-        self.ps_face(13.7, 8.7, 3.5, 1.4);
+        self.ps_face(13.5, 8.0, 3.2, 1.3);
 
         let select = self.gamepad.buttons.select;
         let start = self.gamepad.buttons.start;
@@ -504,7 +577,8 @@ impl<'a, 'b> Art<'a, 'b> {
 
         let analog = self.gamepad.buttons.mode;
         self.pill(0.0, 6.4, 3.2, 1.4, analog);
-        self.text_center(0.0, 4.4, "ANALOG", label_color(analog), false);
+        let analog_label_y = 5.5 - self.cell_h / 2.0;
+        self.text_center(0.0, analog_label_y, "ANALOG", label_color(analog), false);
         self.circle(0.0, 2.9, 0.5, active(analog));
 
         self.stick(-7.15, 3.5, true);
@@ -513,9 +587,9 @@ impl<'a, 'b> Art<'a, 'b> {
 
     fn playstation3(&mut self) {
         self.body(PS3_BODY, Color::Gray);
-        self.shoulders(false, 24.6);
+        self.shoulders(false, 14.5);
         self.d_pad(-13.6, 8.6, 3.2, 1.0);
-        self.ps_face(13.7, 8.7, 3.5, 1.4);
+        self.ps_face(13.5, 8.0, 3.2, 1.3);
 
         let select = self.gamepad.buttons.select;
         let start = self.gamepad.buttons.start;
@@ -529,19 +603,17 @@ impl<'a, 'b> Art<'a, 'b> {
 
     fn playstation4(&mut self) {
         self.body(PS4_BODY, Color::Gray);
-        self.shoulders(false, 24.3);
+        self.shoulders(false, 14.0);
         self.d_pad(-14.4, 7.0, 3.2, 1.0);
         self.ps_face(14.4, 7.0, 3.5, 1.4);
 
-        self.touchpad(0.0, 9.3, 14.7, 8.4);
-        self.line(-4.5, 13.2, 4.5, 13.2, Color::Blue);
+        self.touchpad(0.0, 9.1, 14.7, 8.0);
+        self.line(-4.5, 12.8, 4.5, 12.8, Color::Blue);
 
         let share = self.gamepad.buttons.select;
         let options = self.gamepad.buttons.start;
-        self.pill(-9.6, 11.6, 3.0, 1.6, share);
-        self.pill(9.6, 11.6, 3.0, 1.6, options);
-        self.text_center(-9.6, 14.2, "SHARE", label_color(share), false);
-        self.text_center(9.6, 14.2, "OPTIONS", label_color(options), false);
+        self.labeled_pill((-9.6, 11.6), (3.4, 1.6), "SHARE", "SHR", share);
+        self.labeled_pill((9.6, 11.6), (3.4, 1.6), "OPTIONS", "OPT", options);
 
         self.ps_button(0.0, 0.5);
         self.stick(-7.4, 0.7, true);
@@ -550,69 +622,68 @@ impl<'a, 'b> Art<'a, 'b> {
 
     fn playstation5(&mut self) {
         self.body(PS5_BODY, Color::Gray);
-        self.shoulders(false, 21.9);
-        self.d_pad(-12.8, 10.0, 2.7, 0.85);
-        self.ps_face(12.8, 9.8, 2.7, 1.12);
+        self.shoulders(false, 12.6);
+        self.d_pad(-12.6, 9.2, 2.5, 0.8);
+        self.ps_face(12.8, 9.4, 2.6, 1.08);
 
-        self.touchpad(0.0, 11.2, 16.0, 7.2);
-        self.line(-8.0, 8.0, -8.0, 14.6, Color::Blue);
-        self.line(8.0, 8.0, 8.0, 14.6, Color::Blue);
+        self.touchpad(0.0, 11.2, 16.0, 6.4);
+        self.line(-8.0, 8.0, -8.0, 14.2, Color::Blue);
+        self.line(8.0, 8.0, 8.0, 14.2, Color::Blue);
 
         let create = self.gamepad.buttons.select;
         let options = self.gamepad.buttons.start;
-        self.pill(-10.0, 13.4, 2.8, 1.5, create);
-        self.pill(10.0, 13.4, 2.8, 1.5, options);
-        self.text_center(-10.0, 15.5, "CREATE", label_color(create), false);
-        self.text_center(10.0, 15.5, "OPTIONS", label_color(options), false);
+        self.labeled_pill((-10.4, 13.8), (3.4, 1.4), "CREATE", "CRE", create);
+        self.labeled_pill((10.4, 13.8), (3.4, 1.4), "OPTIONS", "OPT", options);
 
         self.pill(0.0, 1.5, 2.4, 1.1, false);
         self.ps_button(0.0, 4.6);
-        self.stick_sized(-6.7, 5.0, true, 3.0);
-        self.stick_sized(6.7, 5.0, false, 3.0);
+        self.stick_sized(-6.7, 4.6, true, 3.0);
+        self.stick_sized(6.7, 4.6, false, 3.0);
     }
 
     fn xbox360(&mut self) {
         self.body(XBOX360_BODY, Color::Gray);
-        self.shoulders(true, 24.2);
-        self.stick(-14.0, 0.1, true);
-        self.d_pad(-7.0, -6.6, 2.8, 0.85);
-        self.xbox_face(14.0, 1.5, 3.3, 1.6);
-        self.stick(6.4, -6.4, false);
+        self.shoulders(true, 11.0);
+        self.stick(-12.1, 0.1, true);
+        self.d_pad(-6.1, -6.6, 2.8, 0.85);
+        self.xbox_face(12.1, 1.5, 3.3, 1.6);
+        self.stick(5.5, -6.4, false);
         self.guide_button(0.0, 2.3, Some(Color::Green), "X");
 
         let back = self.gamepad.buttons.select;
         let start = self.gamepad.buttons.start;
-        self.small_button(-4.9, 1.1, "BACK", back, true);
-        self.small_button(5.1, 1.1, "START", start, true);
+        self.small_button(-5.2, 0.9, "BACK", back, true);
+        self.small_button(5.2, 0.9, "START", start, true);
     }
 
     fn xbox(&mut self) {
         self.body(XBOX_BODY, Color::Gray);
-        self.shoulders(true, 24.2);
-        self.stick(-14.0, 0.3, true);
-        self.d_pad(-7.0, -6.4, 2.8, 0.85);
-        self.xbox_face(14.0, 1.6, 3.3, 1.6);
-        self.stick(6.4, -6.2, false);
+        self.shoulders(true, 11.3);
+        self.stick(-12.8, 0.3, true);
+        self.d_pad(-6.4, -6.4, 2.8, 0.85);
+        self.xbox_face(12.8, 1.6, 3.3, 1.6);
+        self.stick(5.8, -6.2, false);
         self.guide_button(0.0, 2.6, None, "X");
 
         let view = self.gamepad.buttons.select;
         let menu = self.gamepad.buttons.start;
-        self.small_button(-4.8, 1.1, "VIEW", view, true);
-        self.small_button(4.8, 1.1, "MENU", menu, true);
+        self.small_button(-5.2, 0.9, "VIEW", view, true);
+        self.small_button(5.2, 0.9, "MENU", menu, true);
         self.pill(0.0, -1.8, 2.6, 1.3, false);
-        self.text_center(0.0, -4.4, "SHARE", Color::Gray, false);
+        let share_label_y = -2.65 - self.cell_h / 2.0;
+        self.text_center(0.0, share_label_y, "SHARE", Color::Gray, false);
     }
 
     fn standard(&mut self) {
         self.body(PS4_BODY, Color::Gray);
-        self.shoulders(false, 24.3);
+        self.shoulders(true, 14.0);
         self.d_pad(-14.4, 7.0, 3.2, 1.0);
         self.xbox_face(14.4, 7.0, 3.6, 1.8);
 
         let select = self.gamepad.buttons.select;
         let start = self.gamepad.buttons.start;
-        self.small_button(-4.0, 8.1, "SELECT", select, true);
-        self.small_button(4.0, 8.1, "START", start, true);
+        self.small_button(-4.6, 8.1, "SELECT", select, true);
+        self.small_button(4.6, 8.1, "START", start, true);
 
         self.guide_button(0.0, 5.0, None, "M");
         self.stick(-7.4, 1.0, true);
@@ -629,6 +700,10 @@ fn active(pressed: bool) -> Color {
 }
 
 fn label_color(pressed: bool) -> Color {
+    if pressed { Color::Yellow } else { Color::Gray }
+}
+
+fn shoulder_color(pressed: bool) -> Color {
     if pressed { Color::Yellow } else { Color::Gray }
 }
 
@@ -1197,345 +1272,345 @@ const PS5_BODY: &[(f64, f64)] = &[
 ];
 
 const XBOX_BODY: &[(f64, f64)] = &[
-    (-19.20, 9.13),
-    (-19.43, 8.63),
-    (-19.69, 7.97),
-    (-19.99, 7.15),
-    (-20.32, 6.17),
-    (-20.67, 5.03),
-    (-21.02, 3.88),
-    (-21.34, 2.73),
-    (-21.66, 1.56),
-    (-21.96, 0.40),
-    (-22.21, -0.69),
-    (-22.43, -1.70),
-    (-22.61, -2.62),
-    (-22.75, -3.47),
-    (-22.85, -4.27),
-    (-22.93, -5.02),
-    (-22.98, -5.72),
-    (-23.00, -6.38),
-    (-22.99, -7.02),
-    (-22.96, -7.64),
-    (-22.90, -8.25),
-    (-22.82, -8.83),
-    (-22.72, -9.40),
-    (-22.58, -9.94),
-    (-22.43, -10.46),
-    (-22.25, -10.95),
-    (-22.06, -11.39),
-    (-21.85, -11.76),
-    (-21.63, -12.06),
-    (-21.39, -12.31),
-    (-21.11, -12.52),
-    (-20.79, -12.68),
-    (-20.42, -12.81),
-    (-20.00, -12.90),
-    (-19.44, -12.96),
-    (-18.72, -13.00),
-    (-17.86, -13.00),
-    (-16.85, -12.98),
-    (-16.03, -12.94),
-    (-15.39, -12.88),
-    (-14.94, -12.82),
-    (-14.67, -12.73),
-    (-14.29, -12.57),
-    (-13.78, -12.32),
-    (-13.15, -11.99),
-    (-12.41, -11.58),
-    (-11.50, -11.19),
-    (-10.44, -10.82),
-    (-9.22, -10.47),
-    (-7.85, -10.14),
-    (-6.53, -9.88),
-    (-5.26, -9.68),
-    (-4.05, -9.56),
-    (-2.89, -9.51),
-    (-1.56, -9.48),
+    (-17.53, 9.13),
+    (-17.74, 8.63),
+    (-17.98, 7.97),
+    (-18.25, 7.15),
+    (-18.55, 6.17),
+    (-18.87, 5.03),
+    (-19.19, 3.88),
+    (-19.48, 2.73),
+    (-19.78, 1.56),
+    (-20.05, 0.40),
+    (-20.28, -0.69),
+    (-20.48, -1.70),
+    (-20.64, -2.62),
+    (-20.77, -3.47),
+    (-20.86, -4.27),
+    (-20.94, -5.02),
+    (-20.98, -5.72),
+    (-21.00, -6.38),
+    (-20.99, -7.02),
+    (-20.96, -7.64),
+    (-20.91, -8.25),
+    (-20.84, -8.83),
+    (-20.74, -9.40),
+    (-20.62, -9.94),
+    (-20.48, -10.46),
+    (-20.32, -10.95),
+    (-20.14, -11.39),
+    (-19.95, -11.76),
+    (-19.75, -12.06),
+    (-19.53, -12.31),
+    (-19.27, -12.52),
+    (-18.98, -12.68),
+    (-18.64, -12.81),
+    (-18.26, -12.90),
+    (-17.75, -12.96),
+    (-17.09, -13.00),
+    (-16.31, -13.00),
+    (-15.38, -12.98),
+    (-14.64, -12.94),
+    (-14.05, -12.88),
+    (-13.64, -12.82),
+    (-13.39, -12.73),
+    (-13.05, -12.57),
+    (-12.58, -12.32),
+    (-12.01, -11.99),
+    (-11.33, -11.58),
+    (-10.50, -11.19),
+    (-9.53, -10.82),
+    (-8.42, -10.47),
+    (-7.17, -10.14),
+    (-5.96, -9.88),
+    (-4.80, -9.68),
+    (-3.70, -9.56),
+    (-2.64, -9.51),
+    (-1.42, -9.48),
     (-0.05, -9.49),
-    (1.62, -9.53),
-    (3.47, -9.61),
-    (5.20, -9.75),
-    (6.81, -9.95),
-    (8.29, -10.23),
-    (9.66, -10.56),
-    (10.85, -10.91),
-    (11.86, -11.28),
-    (12.69, -11.65),
-    (13.34, -12.03),
-    (13.92, -12.35),
-    (14.43, -12.59),
-    (14.87, -12.76),
-    (15.24, -12.85),
-    (15.80, -12.92),
-    (16.56, -12.96),
-    (17.50, -12.97),
-    (18.64, -12.96),
-    (19.55, -12.92),
-    (20.24, -12.87),
-    (20.70, -12.79),
-    (20.93, -12.69),
-    (21.15, -12.57),
-    (21.36, -12.43),
-    (21.54, -12.26),
-    (21.71, -12.08),
-    (21.89, -11.77),
-    (22.09, -11.34),
-    (22.30, -10.80),
-    (22.52, -10.13),
-    (22.70, -9.43),
-    (22.84, -8.69),
-    (22.94, -7.91),
-    (22.99, -7.09),
-    (23.00, -6.24),
-    (22.97, -5.37),
-    (22.89, -4.46),
-    (22.77, -3.52),
-    (22.61, -2.50),
-    (22.39, -1.39),
-    (22.12, -0.19),
-    (21.81, 1.09),
-    (21.48, 2.34),
-    (21.14, 3.56),
-    (20.79, 4.75),
-    (20.44, 5.91),
-    (20.11, 6.91),
-    (19.82, 7.75),
-    (19.56, 8.43),
-    (19.33, 8.94),
-    (19.01, 9.50),
-    (18.62, 10.10),
-    (18.15, 10.75),
-    (17.59, 11.43),
-    (17.05, 12.04),
-    (16.53, 12.56),
-    (16.03, 13.01),
-    (15.55, 13.37),
-    (15.04, 13.70),
-    (14.52, 13.99),
-    (13.97, 14.24),
-    (13.39, 14.45),
-    (12.82, 14.63),
-    (12.26, 14.78),
-    (11.69, 14.89),
-    (11.13, 14.97),
-    (10.60, 15.00),
-    (10.09, 14.99),
-    (9.61, 14.93),
-    (9.16, 14.82),
-    (8.75, 14.67),
-    (8.37, 14.48),
-    (8.04, 14.26),
-    (7.76, 13.99),
-    (7.39, 13.82),
-    (6.96, 13.75),
-    (6.45, 13.77),
-    (5.86, 13.90),
-    (4.75, 13.99),
-    (3.11, 14.04),
-    (0.93, 14.06),
-    (-1.78, 14.03),
-    (-3.89, 13.99),
-    (-5.43, 13.93),
-    (-6.37, 13.84),
-    (-6.73, 13.74),
-    (-7.09, 13.74),
-    (-7.46, 13.84),
-    (-7.83, 14.04),
-    (-8.21, 14.35),
-    (-8.65, 14.60),
-    (-9.13, 14.78),
-    (-9.67, 14.90),
-    (-10.27, 14.95),
-    (-10.86, 14.96),
-    (-11.45, 14.92),
-    (-12.03, 14.82),
-    (-12.62, 14.68),
-    (-13.17, 14.52),
-    (-13.71, 14.33),
-    (-14.22, 14.12),
-    (-14.71, 13.89),
-    (-15.17, 13.62),
-    (-15.62, 13.33),
-    (-16.04, 13.00),
-    (-16.44, 12.65),
-    (-16.86, 12.24),
-    (-17.29, 11.78),
-    (-17.72, 11.27),
-    (-18.17, 10.72),
-    (-18.57, 10.17),
-    (-18.91, 9.64),
+    (1.48, -9.53),
+    (3.17, -9.61),
+    (4.75, -9.75),
+    (6.22, -9.95),
+    (7.57, -10.23),
+    (8.82, -10.56),
+    (9.91, -10.91),
+    (10.83, -11.28),
+    (11.59, -11.65),
+    (12.18, -12.03),
+    (12.71, -12.35),
+    (13.18, -12.59),
+    (13.58, -12.76),
+    (13.91, -12.85),
+    (14.43, -12.92),
+    (15.12, -12.96),
+    (15.98, -12.97),
+    (17.02, -12.96),
+    (17.85, -12.92),
+    (18.48, -12.87),
+    (18.90, -12.79),
+    (19.11, -12.69),
+    (19.31, -12.57),
+    (19.50, -12.43),
+    (19.67, -12.26),
+    (19.82, -12.08),
+    (19.99, -11.77),
+    (20.17, -11.34),
+    (20.36, -10.80),
+    (20.56, -10.13),
+    (20.73, -9.43),
+    (20.85, -8.69),
+    (20.95, -7.91),
+    (20.99, -7.09),
+    (21.00, -6.24),
+    (20.97, -5.37),
+    (20.90, -4.46),
+    (20.79, -3.52),
+    (20.64, -2.50),
+    (20.44, -1.39),
+    (20.20, -0.19),
+    (19.91, 1.09),
+    (19.61, 2.34),
+    (19.30, 3.56),
+    (18.98, 4.75),
+    (18.66, 5.91),
+    (18.36, 6.91),
+    (18.10, 7.75),
+    (17.86, 8.43),
+    (17.65, 8.94),
+    (17.36, 9.50),
+    (17.00, 10.10),
+    (16.57, 10.75),
+    (16.06, 11.43),
+    (15.57, 12.04),
+    (15.09, 12.56),
+    (14.64, 13.01),
+    (14.20, 13.37),
+    (13.73, 13.70),
+    (13.26, 13.99),
+    (12.76, 14.24),
+    (12.23, 14.45),
+    (11.71, 14.63),
+    (11.19, 14.78),
+    (10.67, 14.89),
+    (10.16, 14.97),
+    (9.68, 15.00),
+    (9.21, 14.99),
+    (8.77, 14.93),
+    (8.36, 14.82),
+    (7.99, 14.67),
+    (7.64, 14.48),
+    (7.34, 14.26),
+    (7.09, 13.99),
+    (6.75, 13.82),
+    (6.35, 13.75),
+    (5.89, 13.77),
+    (5.35, 13.90),
+    (4.34, 13.99),
+    (2.84, 14.04),
+    (0.85, 14.06),
+    (-1.63, 14.03),
+    (-3.55, 13.99),
+    (-4.96, 13.93),
+    (-5.82, 13.84),
+    (-6.14, 13.74),
+    (-6.47, 13.74),
+    (-6.81, 13.84),
+    (-7.15, 14.04),
+    (-7.50, 14.35),
+    (-7.90, 14.60),
+    (-8.34, 14.78),
+    (-8.83, 14.90),
+    (-9.38, 14.95),
+    (-9.92, 14.96),
+    (-10.45, 14.92),
+    (-10.98, 14.82),
+    (-11.52, 14.68),
+    (-12.02, 14.52),
+    (-12.52, 14.33),
+    (-12.98, 14.12),
+    (-13.43, 13.89),
+    (-13.85, 13.62),
+    (-14.26, 13.33),
+    (-14.65, 13.00),
+    (-15.01, 12.65),
+    (-15.39, 12.24),
+    (-15.79, 11.78),
+    (-16.18, 11.27),
+    (-16.59, 10.72),
+    (-16.96, 10.17),
+    (-17.27, 9.64),
 ];
 
 const XBOX360_BODY: &[(f64, f64)] = &[
-    (-23.41, -3.44),
-    (-23.51, -4.52),
-    (-23.54, -5.54),
-    (-23.51, -6.51),
-    (-23.42, -7.42),
-    (-23.27, -8.27),
-    (-23.11, -8.99),
-    (-22.95, -9.58),
-    (-22.78, -10.03),
-    (-22.60, -10.36),
-    (-22.42, -10.67),
-    (-22.21, -10.95),
-    (-21.99, -11.23),
-    (-21.76, -11.48),
-    (-21.52, -11.71),
-    (-21.26, -11.92),
-    (-20.99, -12.11),
-    (-20.71, -12.28),
-    (-20.42, -12.42),
-    (-20.11, -12.55),
-    (-19.79, -12.66),
-    (-19.46, -12.74),
-    (-19.02, -12.79),
-    (-18.48, -12.80),
-    (-17.84, -12.77),
-    (-17.10, -12.70),
-    (-16.15, -12.51),
-    (-14.99, -12.20),
-    (-13.62, -11.77),
-    (-12.03, -11.22),
-    (-10.40, -10.74),
-    (-8.73, -10.33),
-    (-7.02, -10.00),
-    (-5.26, -9.73),
-    (-3.78, -9.52),
-    (-2.58, -9.37),
-    (-1.65, -9.28),
-    (-1.01, -9.24),
-    (-0.36, -9.22),
-    (0.29, -9.22),
-    (0.93, -9.24),
-    (1.58, -9.28),
-    (2.51, -9.37),
-    (3.71, -9.52),
-    (5.19, -9.73),
-    (6.94, -9.99),
-    (8.66, -10.33),
-    (10.33, -10.74),
-    (11.96, -11.22),
-    (13.54, -11.77),
-    (14.92, -12.20),
-    (16.09, -12.51),
-    (17.06, -12.70),
-    (17.81, -12.76),
-    (18.49, -12.78),
-    (19.09, -12.74),
-    (19.60, -12.66),
-    (20.04, -12.52),
-    (20.45, -12.34),
-    (20.84, -12.13),
-    (21.20, -11.88),
-    (21.53, -11.60),
-    (21.85, -11.28),
-    (22.13, -10.93),
-    (22.40, -10.54),
-    (22.64, -10.13),
-    (22.85, -9.68),
-    (23.03, -9.20),
-    (23.19, -8.69),
-    (23.32, -8.16),
-    (23.42, -7.58),
-    (23.49, -6.95),
-    (23.53, -6.29),
-    (23.54, -5.57),
-    (23.53, -4.85),
-    (23.48, -4.11),
-    (23.40, -3.35),
-    (23.29, -2.59),
-    (23.15, -1.78),
-    (22.96, -0.94),
-    (22.74, -0.07),
-    (22.48, 0.85),
-    (22.19, 1.77),
-    (21.87, 2.72),
-    (21.53, 3.68),
-    (21.15, 4.65),
-    (20.79, 5.52),
-    (20.46, 6.27),
-    (20.15, 6.93),
-    (19.87, 7.48),
-    (19.36, 8.27),
-    (18.63, 9.29),
-    (17.68, 10.54),
-    (16.51, 12.03),
-    (15.54, 13.20),
-    (14.79, 14.04),
-    (14.25, 14.55),
-    (13.91, 14.75),
-    (13.58, 14.87),
-    (13.24, 14.91),
-    (12.91, 14.89),
-    (12.58, 14.79),
-    (12.14, 14.56),
-    (11.59, 14.19),
-    (10.93, 13.68),
-    (10.17, 13.04),
-    (9.50, 12.53),
-    (8.92, 12.14),
-    (8.43, 11.88),
-    (8.04, 11.75),
-    (7.52, 11.74),
-    (6.87, 11.86),
-    (6.11, 12.09),
-    (5.22, 12.45),
-    (4.31, 12.73),
-    (3.39, 12.95),
-    (2.45, 13.09),
-    (1.49, 13.16),
-    (0.53, 13.20),
-    (-0.43, 13.20),
-    (-1.39, 13.17),
-    (-2.35, 13.11),
-    (-3.26, 12.98),
-    (-4.12, 12.78),
-    (-4.93, 12.51),
-    (-5.68, 12.18),
-    (-6.31, 11.92),
-    (-6.81, 11.74),
-    (-7.18, 11.64),
-    (-7.43, 11.62),
-    (-7.72, 11.65),
-    (-8.06, 11.74),
-    (-8.46, 11.88),
-    (-8.90, 12.08),
-    (-9.40, 12.38),
-    (-9.98, 12.79),
-    (-10.62, 13.29),
-    (-11.33, 13.90),
-    (-11.92, 14.37),
-    (-12.37, 14.70),
-    (-12.70, 14.90),
-    (-12.91, 14.96),
-    (-13.11, 14.99),
-    (-13.31, 15.00),
-    (-13.50, 14.99),
-    (-13.69, 14.95),
-    (-13.91, 14.85),
-    (-14.16, 14.70),
-    (-14.43, 14.49),
-    (-14.74, 14.22),
-    (-15.18, 13.76),
-    (-15.75, 13.12),
-    (-16.45, 12.28),
-    (-17.28, 11.25),
-    (-17.99, 10.35),
-    (-18.57, 9.59),
-    (-19.02, 8.96),
-    (-19.35, 8.46),
-    (-19.72, 7.81),
-    (-20.12, 7.00),
-    (-20.58, 6.02),
-    (-21.07, 4.89),
-    (-21.53, 3.73),
-    (-21.96, 2.54),
-    (-22.36, 1.31),
-    (-22.72, 0.06),
-    (-23.02, -1.16),
-    (-23.25, -2.32),
+    (-20.27, -3.44),
+    (-20.36, -4.52),
+    (-20.39, -5.54),
+    (-20.36, -6.51),
+    (-20.28, -7.42),
+    (-20.15, -8.27),
+    (-20.01, -8.99),
+    (-19.88, -9.58),
+    (-19.73, -10.03),
+    (-19.57, -10.36),
+    (-19.42, -10.67),
+    (-19.23, -10.95),
+    (-19.04, -11.23),
+    (-18.85, -11.48),
+    (-18.64, -11.71),
+    (-18.41, -11.92),
+    (-18.18, -12.11),
+    (-17.94, -12.28),
+    (-17.68, -12.42),
+    (-17.42, -12.55),
+    (-17.14, -12.66),
+    (-16.85, -12.74),
+    (-16.47, -12.79),
+    (-16.00, -12.80),
+    (-15.45, -12.77),
+    (-14.81, -12.70),
+    (-13.99, -12.51),
+    (-12.98, -12.20),
+    (-11.80, -11.77),
+    (-10.42, -11.22),
+    (-9.01, -10.74),
+    (-7.56, -10.33),
+    (-6.08, -10.00),
+    (-4.56, -9.73),
+    (-3.27, -9.52),
+    (-2.23, -9.37),
+    (-1.43, -9.28),
+    (-0.87, -9.24),
+    (-0.31, -9.22),
+    (0.25, -9.22),
+    (0.81, -9.24),
+    (1.37, -9.28),
+    (2.17, -9.37),
+    (3.21, -9.52),
+    (4.49, -9.73),
+    (6.01, -9.99),
+    (7.50, -10.33),
+    (8.95, -10.74),
+    (10.36, -11.22),
+    (11.73, -11.77),
+    (12.92, -12.20),
+    (13.93, -12.51),
+    (14.77, -12.70),
+    (15.42, -12.76),
+    (16.01, -12.78),
+    (16.53, -12.74),
+    (16.97, -12.66),
+    (17.36, -12.52),
+    (17.71, -12.34),
+    (18.05, -12.13),
+    (18.36, -11.88),
+    (18.65, -11.60),
+    (18.92, -11.28),
+    (19.17, -10.93),
+    (19.40, -10.54),
+    (19.61, -10.13),
+    (19.79, -9.68),
+    (19.95, -9.20),
+    (20.08, -8.69),
+    (20.20, -8.16),
+    (20.28, -7.58),
+    (20.34, -6.95),
+    (20.38, -6.29),
+    (20.39, -5.57),
+    (20.38, -4.85),
+    (20.33, -4.11),
+    (20.27, -3.35),
+    (20.17, -2.59),
+    (20.05, -1.78),
+    (19.88, -0.94),
+    (19.69, -0.07),
+    (19.47, 0.85),
+    (19.22, 1.77),
+    (18.94, 2.72),
+    (18.65, 3.68),
+    (18.32, 4.65),
+    (18.01, 5.52),
+    (17.72, 6.27),
+    (17.45, 6.93),
+    (17.21, 7.48),
+    (16.77, 8.27),
+    (16.13, 9.29),
+    (15.31, 10.54),
+    (14.30, 12.03),
+    (13.46, 13.20),
+    (12.81, 14.04),
+    (12.34, 14.55),
+    (12.05, 14.75),
+    (11.76, 14.87),
+    (11.47, 14.91),
+    (11.18, 14.89),
+    (10.89, 14.79),
+    (10.51, 14.56),
+    (10.04, 14.19),
+    (9.47, 13.68),
+    (8.81, 13.04),
+    (8.23, 12.53),
+    (7.73, 12.14),
+    (7.30, 11.88),
+    (6.96, 11.75),
+    (6.51, 11.74),
+    (5.95, 11.86),
+    (5.29, 12.09),
+    (4.52, 12.45),
+    (3.73, 12.73),
+    (2.94, 12.95),
+    (2.12, 13.09),
+    (1.29, 13.16),
+    (0.46, 13.20),
+    (-0.37, 13.20),
+    (-1.20, 13.17),
+    (-2.04, 13.11),
+    (-2.82, 12.98),
+    (-3.57, 12.78),
+    (-4.27, 12.51),
+    (-4.92, 12.18),
+    (-5.46, 11.92),
+    (-5.90, 11.74),
+    (-6.22, 11.64),
+    (-6.43, 11.62),
+    (-6.69, 11.65),
+    (-6.98, 11.74),
+    (-7.33, 11.88),
+    (-7.71, 12.08),
+    (-8.14, 12.38),
+    (-8.64, 12.79),
+    (-9.20, 13.29),
+    (-9.81, 13.90),
+    (-10.32, 14.37),
+    (-10.71, 14.70),
+    (-11.00, 14.90),
+    (-11.18, 14.96),
+    (-11.35, 14.99),
+    (-11.53, 15.00),
+    (-11.69, 14.99),
+    (-11.86, 14.95),
+    (-12.05, 14.85),
+    (-12.26, 14.70),
+    (-12.50, 14.49),
+    (-12.77, 14.22),
+    (-13.15, 13.76),
+    (-13.64, 13.12),
+    (-14.25, 12.28),
+    (-14.97, 11.25),
+    (-15.58, 10.35),
+    (-16.08, 9.59),
+    (-16.47, 8.96),
+    (-16.76, 8.46),
+    (-17.08, 7.81),
+    (-17.42, 7.00),
+    (-17.82, 6.02),
+    (-18.25, 4.89),
+    (-18.65, 3.73),
+    (-19.02, 2.54),
+    (-19.36, 1.31),
+    (-19.68, 0.06),
+    (-19.94, -1.16),
+    (-20.14, -2.32),
 ];
 
 #[cfg(test)]
@@ -1596,5 +1671,34 @@ mod tests {
             ControllerModel::detect("Generic USB Joystick", None, None),
             ControllerModel::Standard
         );
+    }
+
+    #[test]
+    fn model_keys_round_trip() {
+        let models = [
+            ControllerModel::PlayStation1,
+            ControllerModel::PlayStation2,
+            ControllerModel::PlayStation3,
+            ControllerModel::PlayStation4,
+            ControllerModel::PlayStation5,
+            ControllerModel::Xbox360,
+            ControllerModel::Xbox,
+            ControllerModel::Standard,
+        ];
+        for model in models {
+            assert_eq!(ControllerModel::from_key(model.key()), Some(model));
+            assert_eq!(model.next().prev(), model);
+            assert_eq!(model.prev().next(), model);
+        }
+        assert_eq!(ControllerModel::from_key("unknown"), None);
+    }
+
+    #[test]
+    fn model_cycle_visits_every_model() {
+        let mut model = ControllerModel::Standard;
+        for _ in 0..8 {
+            model = model.next();
+        }
+        assert_eq!(model, ControllerModel::Standard);
     }
 }

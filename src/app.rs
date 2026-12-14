@@ -11,7 +11,9 @@ use ratatui::{
     widgets::{Block, Clear, Padding, Paragraph, canvas::Canvas},
 };
 use std::{
+    collections::HashMap,
     io,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 use tui_widgets::big_text::{BigText, PixelSize};
@@ -23,13 +25,70 @@ pub struct App {
     gilrs: Gilrs,
     running: bool,
     gamepad: Gamepad,
+    model_overrides: HashMap<Uuid, ControllerModel>,
     show_debug_view: bool,
     force_feedback: bool,
 }
 
 const GAMEPAD_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(5);
 
-fn model_for_gamepad(pad: &gilrs::Gamepad<'_>) -> ControllerModel {
+fn models_config_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    Some(base.join("gamepad-tui").join("models.conf"))
+}
+
+fn load_model_overrides() -> HashMap<Uuid, ControllerModel> {
+    let mut overrides = HashMap::new();
+    let Some(path) = models_config_path() else {
+        return overrides;
+    };
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return overrides;
+    };
+    for line in contents.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((uuid, key)) = line.split_once('=') else {
+            continue;
+        };
+        let (Ok(uuid), Some(model)) = (
+            Uuid::parse_str(uuid.trim()),
+            ControllerModel::from_key(key.trim()),
+        ) else {
+            continue;
+        };
+        overrides.insert(uuid, model);
+    }
+    overrides
+}
+
+fn save_model_overrides(overrides: &HashMap<Uuid, ControllerModel>) {
+    let Some(path) = models_config_path() else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(parent);
+    let mut lines: Vec<String> = overrides
+        .iter()
+        .map(|(uuid, model)| format!("{uuid}={}", model.key()))
+        .collect();
+    lines.sort();
+    let _ = std::fs::write(path, lines.join("\n") + "\n");
+}
+
+fn model_for_gamepad(
+    pad: &gilrs::Gamepad<'_>,
+    overrides: &HashMap<Uuid, ControllerModel>,
+) -> ControllerModel {
+    if let Some(model) = overrides.get(&Uuid::from_bytes(pad.uuid())) {
+        return *model;
+    }
     let name = format!("{} {}", pad.name(), pad.os_name());
     ControllerModel::detect(&name, pad.vendor_id(), pad.product_id())
 }
@@ -38,17 +97,19 @@ impl App {
     pub fn new() -> Self {
         let gilrs = Gilrs::new().unwrap();
         let mut gamepad = Gamepad::default();
+        let model_overrides = load_model_overrides();
 
         if let Some((id, pad)) = gilrs.gamepads().next() {
             gamepad.id = Some(id);
             gamepad.last_seen = Some(Instant::now());
-            gamepad.model = model_for_gamepad(&pad);
+            gamepad.model = model_for_gamepad(&pad, &model_overrides);
         }
 
         Self {
             gilrs,
             running: true,
             gamepad,
+            model_overrides,
             show_debug_view: false,
             force_feedback: false,
         }
@@ -106,7 +167,7 @@ impl App {
         };
 
         let pad = self.gilrs.gamepad(id);
-        self.gamepad.model = model_for_gamepad(&pad);
+        self.gamepad.model = model_for_gamepad(&pad, &self.model_overrides);
         self.gamepad.id = Some(id);
         self.gamepad.last_seen = Some(Instant::now());
 
@@ -141,12 +202,45 @@ impl App {
             }
             KeyCode::Char('d') => self.show_debug_view = !self.show_debug_view,
             KeyCode::Char('f') => self.force_feedback = !self.force_feedback,
+            KeyCode::Char('m') => self.change_model(1),
+            KeyCode::Char('M') => self.change_model(-1),
+            KeyCode::Char('r') => self.reset_model(),
             #[cfg(debug_assertions)]
             KeyCode::Char('k') => self.gamepad.enter_konami_code(),
-            #[cfg(debug_assertions)]
-            KeyCode::Char('m') => self.gamepad.model = self.gamepad.model.next(),
             _ => {}
         }
+    }
+
+    fn change_model(&mut self, direction: i32) {
+        self.gamepad.model = if direction > 0 {
+            self.gamepad.model.next()
+        } else {
+            self.gamepad.model.prev()
+        };
+        self.persist_model();
+    }
+
+    /// Stores the manually selected model for the connected pad, so the same
+    /// controller is drawn with that layout on the next run too.
+    fn persist_model(&mut self) {
+        let Some(id) = self.gamepad.id else {
+            return;
+        };
+        let uuid = Uuid::from_bytes(self.gilrs.gamepad(id).uuid());
+        self.model_overrides.insert(uuid, self.gamepad.model);
+        save_model_overrides(&self.model_overrides);
+    }
+
+    /// Forgets the manual override and goes back to automatic detection.
+    fn reset_model(&mut self) {
+        let Some(id) = self.gamepad.id else {
+            return;
+        };
+        let uuid = Uuid::from_bytes(self.gilrs.gamepad(id).uuid());
+        if self.model_overrides.remove(&uuid).is_some() {
+            save_model_overrides(&self.model_overrides);
+        }
+        self.gamepad.model = model_for_gamepad(&self.gilrs.gamepad(id), &self.model_overrides);
     }
 
     fn draw(&self, frame: &mut Frame) {
@@ -158,11 +252,7 @@ impl Widget for &App {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let title = Line::from(concat!(" ", env!("CARGO_PKG_NAME"), " ").bold());
 
-        let footer: &'static str = if cfg!(debug_assertions) {
-            " quit: 'q' | debug: 'd' | cycle model: 'm' "
-        } else {
-            " quit: 'q' | toggle debug view: 'd' "
-        };
+        let footer: &'static str = " q: quit | m/M: model | r: auto | d: debug | f: rumble ";
 
         let block = Block::bordered()
             .title(title.centered())
@@ -171,10 +261,16 @@ impl Widget for &App {
 
         let details_lines = if let Some(id) = self.gamepad.id {
             let gamepad = self.gilrs.gamepad(id);
+            let uuid = Uuid::from_bytes(gamepad.uuid());
+            let saved = if self.model_overrides.contains_key(&uuid) {
+                " (saved)"
+            } else {
+                ""
+            };
             vec![
                 Line::from(vec![
                     "Model: ".bold(),
-                    self.gamepad.model.label().to_string().into(),
+                    format!("{}{saved}", self.gamepad.model.label()).into(),
                 ]),
                 Line::from(vec!["Name: ".bold(), gamepad.name().to_string().into()]),
                 Line::from(vec![
