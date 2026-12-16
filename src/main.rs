@@ -10,7 +10,7 @@ fn main() -> color_eyre::Result<()> {
         .display_location_section(cfg!(debug_assertions))
         .install()?;
 
-    let mut app = App::new();
+    let mut app = App::new()?;
 
     ratatui::run(|terminal| app.run(terminal))?;
 

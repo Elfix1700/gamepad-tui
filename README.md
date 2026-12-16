@@ -46,7 +46,6 @@ Tasti:
 - `m` / `M` — passa al modello successivo / precedente
 - `r` — torna al modello rilevato automaticamente
 - `d` — attiva/disattiva la vista debug degli input
-- `f` — attiva/disattiva force feedback
 
 Se il controller non viene riconosciuto, o è un pad PlayStation-style non
 ufficiale, puoi scegliere il modello con `m`/`M`: la scelta viene salvata per

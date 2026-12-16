@@ -1629,6 +1629,7 @@ const XBOX360_BODY: &[(f64, f64)] = &[
 #[cfg(test)]
 mod tests {
     use super::{ControllerModel, stick_vector};
+    use ratatui::layout::Rect;
 
     #[test]
     fn detects_playstation_generations() {
@@ -1729,5 +1730,97 @@ mod tests {
         assert!((x - 0.6).abs() < 1e-12);
         assert!((y - 0.8).abs() < 1e-12);
         assert!((magnitude - 1.0).abs() < f64::EPSILON);
+    }
+
+    fn cyan_centroid(model: ControllerModel, rx: f32, ry: f32, area: Rect) -> (f64, f64) {
+        use crate::gamepad::Gamepad;
+        use ratatui::{
+            buffer::Buffer,
+            style::Color,
+            symbols::Marker,
+            widgets::{Widget, canvas::Canvas},
+        };
+
+        let mut pad = Gamepad::default();
+        pad.model = model;
+        pad.axises.right_stick_x = rx;
+        pad.axises.right_stick_y = ry;
+
+        let mut buf = Buffer::empty(area);
+        Canvas::default()
+            .x_bounds([-31.5, 31.5])
+            .y_bounds([-14., 22.])
+            .marker(Marker::Braille)
+            .paint(|ctx| pad.paint_to_canvas(ctx, area))
+            .render(area, &mut buf);
+
+        let mut sum_x = 0.0;
+        let mut sum_y = 0.0;
+        let mut count = 0.0;
+        for y in 0..area.height {
+            for x in 0..area.width {
+                let cell = &buf[(x, y)];
+                if cell.fg == Color::Cyan && !cell.symbol().trim().is_empty() {
+                    sum_x += f64::from(x);
+                    sum_y += f64::from(y);
+                    count += 1.0;
+                }
+            }
+        }
+        assert!(count > 0.0, "no active right-stick pixels for {model:?}");
+        (sum_x / count, sum_y / count)
+    }
+
+    #[test]
+    fn right_stick_up_renders_above_down_for_every_model() {
+        let area = Rect::new(0, 0, 168, 48);
+        // The original PlayStation pad had no analog sticks.
+        let models = [
+            ControllerModel::PlayStation2,
+            ControllerModel::PlayStation3,
+            ControllerModel::PlayStation4,
+            ControllerModel::PlayStation5,
+            ControllerModel::Xbox360,
+            ControllerModel::Xbox,
+            ControllerModel::Standard,
+        ];
+
+        for model in models {
+            let (_, up) = cyan_centroid(model, 0.0, 1.0, area);
+            let (_, partial_up) = cyan_centroid(model, 0.0, 0.3, area);
+            let (_, down) = cyan_centroid(model, 0.0, -1.0, area);
+
+            // Screen rows grow downwards: positive RightStickY (up) must end
+            // up above the resting center and far above the down position.
+            assert!(up + 1.0 < partial_up, "{model:?}: {up} vs {partial_up}");
+            assert!(partial_up < down, "{model:?}: {partial_up} vs {down}");
+            assert!(up + 2.0 < down, "{model:?}: up={up}, down={down}");
+        }
+    }
+
+    #[test]
+    fn right_stick_horizontal_renders_left_of_right_for_every_model() {
+        let area = Rect::new(0, 0, 168, 48);
+        // The original PlayStation pad had no analog sticks.
+        let models = [
+            ControllerModel::PlayStation2,
+            ControllerModel::PlayStation3,
+            ControllerModel::PlayStation4,
+            ControllerModel::PlayStation5,
+            ControllerModel::Xbox360,
+            ControllerModel::Xbox,
+            ControllerModel::Standard,
+        ];
+
+        for model in models {
+            let (left, _) = cyan_centroid(model, -1.0, 0.0, area);
+            let (partial_left, _) = cyan_centroid(model, -0.3, 0.0, area);
+            let (right, _) = cyan_centroid(model, 1.0, 0.0, area);
+            assert!(
+                left + 1.0 < partial_left,
+                "{model:?}: {left} vs {partial_left}"
+            );
+            assert!(partial_left < right, "{model:?}: {partial_left} vs {right}");
+        }
     }
 }
