@@ -32,8 +32,6 @@ jobs:
     steps:
       - name: Checkout the repository
         uses: actions/checkout@v7
-        with:
-          lfs: true
 
       - name: Set the release version and CLI name
         shell: bash
@@ -91,27 +89,3 @@ jobs:
           overwrite: true
           tag: ${{ github.ref }}
           repo_token: ${{ secrets.GITHUB_TOKEN }}
-
-  publish-crates-io:
-    name: Publish on crates.io
-    needs: publish-github
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout the repository
-        uses: actions/checkout@v7
-        with:
-          lfs: true
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install udev headers
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libudev-dev
-
-      - name: Publish
-        run: cargo publish --locked --token ${{ secrets.CARGO_REGISTRY_TOKEN }}
